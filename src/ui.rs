@@ -10,8 +10,8 @@ use crate::poker::{
     EquityResult, HandCategory, Lang, OddsResult, OutsReport, Rank, Suit, HAND_RANKINGS,
 };
 
-pub const FULL_SIZE: [f32; 2] = [492.0, 668.0];
-pub const COMPACT_SIZE: [f32; 2] = [452.0, 386.0];
+pub const FULL_SIZE: [f32; 2] = [512.0, 668.0];
+pub const COMPACT_SIZE: [f32; 2] = [464.0, 386.0];
 const HISTORY_EXPAND_H: f32 = 152.0;
 const CHEATSHEET_EXPAND_H: f32 = 210.0;
 const PRO_DETAILS_EXPAND_H: f32 = 76.0;
@@ -701,7 +701,7 @@ impl HoldemHudApp {
                         } else {
                             Color32::from_rgb(56, 189, 248)
                         };
-                        let slot_size = Vec2::new(40.0, 34.0);
+                        let slot_size = Vec2::new(44.0, 34.0);
                         let (rect, resp) =
                             ui.allocate_exact_size(slot_size, egui::Sense::click());
                         let fill = if self.slots[i].is_some() {
@@ -727,7 +727,11 @@ impl HoldemHudApp {
                                 rect.center(),
                                 egui::Align2::CENTER_CENTER,
                                 card.format_pretty(),
-                                FontId::proportional(14.5),
+                                FontId::proportional(if card.rank() == Rank::Ten {
+                                    13.0
+                                } else {
+                                    14.5
+                                }),
                                 color,
                             );
                         } else {
@@ -791,7 +795,7 @@ impl HoldemHudApp {
             let edit = egui::TextEdit::singleline(&mut self.quick_input)
                 .id(input_id)
                 .font(FontId::monospace(12.0))
-                .hint_text("AsKh | TdJsQh  (/)")
+                .hint_text("AsKh | 10dJsQh  (/)")
                 .desired_width(ui.available_width() - 48.0);
             let resp = ui.add(edit);
             if self.focus_quick_input {
@@ -831,8 +835,8 @@ impl HoldemHudApp {
             .rounding(Rounding::same(8.0))
             .inner_margin(Margin::symmetric(6.0, 6.0))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
-                let cell_w = ((ui.available_width() - 12.0 * 3.0) / 13.0).floor().max(26.0);
+                ui.spacing_mut().item_spacing = Vec2::new(2.5, 3.0);
+                let cell_w = ((ui.available_width() - 12.0 * 2.5) / 13.0).floor().max(28.0);
                 let cell_h = 26.0;
 
                 for suit in Suit::ALL {
@@ -909,7 +913,11 @@ impl HoldemHudApp {
                                 rect.center(),
                                 egui::Align2::CENTER_CENTER,
                                 card.format_pretty(),
-                                FontId::proportional(11.5),
+                                FontId::proportional(if card.rank() == Rank::Ten {
+                                    10.2
+                                } else {
+                                    11.5
+                                }),
                                 text_col,
                             );
 

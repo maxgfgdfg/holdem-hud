@@ -486,7 +486,7 @@ pub struct HandRankInfo {
 pub const HAND_RANKINGS: [HandRankInfo; 10] = [
     HandRankInfo {
         category: HandCategory::RoyalFlush,
-        example: "A♠ K♠ Q♠ J♠ T♠",
+        example: "A♠ K♠ Q♠ J♠ 10♠",
         summary_ru: "От десятки до туза одной масти",
         summary_en: "Ten to Ace, same suit",
     },
@@ -623,6 +623,8 @@ mod tests {
     fn hand_rankings_has_all_10_descending() {
         assert_eq!(HAND_RANKINGS.len(), 10);
         assert_eq!(HAND_RANKINGS[0].category, HandCategory::RoyalFlush);
+        assert!(HAND_RANKINGS[0].example.contains("10♠"));
+        assert!(!HAND_RANKINGS[0].example.contains("T♠"));
         assert_eq!(HAND_RANKINGS[9].category, HandCategory::HighCard);
         for w in HAND_RANKINGS.windows(2) {
             assert!(w[0].category > w[1].category);

@@ -68,8 +68,8 @@ impl CoachTier {
 
         if hi == lo {
             return match hi {
-                Rank::Ace | Rank::King | Rank::Queen => CoachTier::Premium,
-                Rank::Jack | Rank::Ten => CoachTier::Strong,
+                Rank::Ace | Rank::King | Rank::Queen | Rank::Jack => CoachTier::Premium,
+                Rank::Ten | Rank::Nine => CoachTier::Strong,
                 _ => CoachTier::Playable,
             };
         }
@@ -77,39 +77,56 @@ impl CoachTier {
         if suited {
             match (hi, lo) {
                 (Rank::Ace, Rank::King) => CoachTier::Premium,
-                (Rank::Ace, Rank::Queen) | (Rank::Ace, Rank::Jack) | (Rank::King, Rank::Queen) => {
-                    CoachTier::Strong
-                }
+                (Rank::Ace, Rank::Queen)
+                | (Rank::Ace, Rank::Jack)
+                | (Rank::Ace, Rank::Ten)
+                | (Rank::King, Rank::Queen)
+                | (Rank::King, Rank::Jack) => CoachTier::Strong,
                 (Rank::Ace, _) => CoachTier::Playable,
                 (Rank::King, lo) if lo >= Rank::Nine => CoachTier::Playable,
                 (Rank::Queen, lo) if lo >= Rank::Nine => CoachTier::Playable,
                 (Rank::Jack, lo) if lo >= Rank::Nine => CoachTier::Playable,
                 (Rank::Ten, Rank::Nine)
+                | (Rank::Ten, Rank::Eight)
                 | (Rank::Nine, Rank::Eight)
+                | (Rank::Nine, Rank::Seven)
                 | (Rank::Eight, Rank::Seven)
+                | (Rank::Eight, Rank::Six)
                 | (Rank::Seven, Rank::Six)
-                | (Rank::Six, Rank::Five) => CoachTier::Playable,
+                | (Rank::Six, Rank::Five)
+                | (Rank::Five, Rank::Four) => CoachTier::Playable,
                 (Rank::King, _) => CoachTier::Speculative,
-                (Rank::Queen, lo) if lo >= Rank::Six => CoachTier::Speculative,
+                (Rank::Queen, lo) if lo >= Rank::Five => CoachTier::Speculative,
+                (Rank::Jack, Rank::Eight)
+                | (Rank::Seven, Rank::Five)
+                | (Rank::Six, Rank::Four)
+                | (Rank::Five, Rank::Three) => CoachTier::Speculative,
                 _ if gap <= 2 && lo.value() >= 4 => CoachTier::Speculative,
-                _ if gap == 1 && lo.value() >= 3 => CoachTier::Speculative,
                 _ => CoachTier::Trash,
             }
         } else {
             match (hi, lo) {
                 (Rank::Ace, Rank::King) => CoachTier::Premium,
-                (Rank::Ace, Rank::Queen) => CoachTier::Strong,
-                (Rank::Ace, Rank::Jack)
-                | (Rank::Ace, Rank::Ten)
-                | (Rank::King, Rank::Queen)
+                (Rank::Ace, Rank::Queen)
+                | (Rank::Ace, Rank::Jack)
+                | (Rank::King, Rank::Queen) => CoachTier::Strong,
+                (Rank::Ace, Rank::Ten)
+                | (Rank::Ace, Rank::Nine)
                 | (Rank::King, Rank::Jack)
+                | (Rank::King, Rank::Ten)
                 | (Rank::Queen, Rank::Jack)
-                | (Rank::Jack, Rank::Ten) => CoachTier::Playable,
-                (Rank::Ace, lo) if lo >= Rank::Six => CoachTier::Speculative,
-                (Rank::King, Rank::Ten)
                 | (Rank::Queen, Rank::Ten)
+                | (Rank::Jack, Rank::Ten) => CoachTier::Playable,
+                (Rank::Ace, _) => CoachTier::Speculative,
+                (Rank::King, Rank::Nine)
+                | (Rank::King, Rank::Eight)
+                | (Rank::Queen, Rank::Nine)
+                | (Rank::Jack, Rank::Nine)
                 | (Rank::Ten, Rank::Nine)
-                | (Rank::Nine, Rank::Eight) => CoachTier::Speculative,
+                | (Rank::Ten, Rank::Eight)
+                | (Rank::Nine, Rank::Eight)
+                | (Rank::Eight, Rank::Seven)
+                | (Rank::Seven, Rank::Six) => CoachTier::Speculative,
                 _ => CoachTier::Trash,
             }
         }
@@ -179,17 +196,32 @@ pub fn coach_preflop(
             },
         ),
         CoachTier::Playable => {
-            if !free_check && odds.edge_pct < -6.0 {
+            if free_check {
+                (
+                    CoachTone::Green,
+                    tr(lang, "РЕЙЗ", "RAISE").to_string(),
+                    match lang {
+                        Lang::Ru => format!(
+                            "Хорошая играбельная рука ({}). Можно открыться рейзом или бесплатно посмотреть флоп.",
+                            hand_label
+                        ),
+                        Lang::En => format!(
+                            "Good playable hand ({}). You can open with a raise or take a free flop.",
+                            hand_label
+                        ),
+                    },
+                )
+            } else if odds.call > odds.pot * 0.75 && odds.edge_pct < -12.0 {
                 (
                     CoachTone::Red,
                     tr(lang, "ФОЛД", "FOLD").to_string(),
                     match lang {
                         Lang::Ru => format!(
-                            "Неплохая рука ({}), но ставка сейчас слишком дорогая для нее. Проще сбросить и подождать ситуацию получше.",
+                            "Нормальная рука ({}), но ставка сейчас слишком крупная. Проще сбросить и подождать момент получше.",
                             hand_label
                         ),
                         Lang::En => format!(
-                            "Decent hand ({}), but the bet is too expensive right now. Folding saves chips for a better spot.",
+                            "Decent hand ({}), but the bet is very large right now. Folding saves chips for a better spot.",
                             hand_label
                         ),
                     },
@@ -227,13 +259,13 @@ pub fn coach_preflop(
                         ),
                     },
                 )
-            } else if odds.edge_pct >= -2.5 {
+            } else if odds.edge_pct >= -8.0 || odds.call <= odds.pot * 0.35 {
                 (
                     CoachTone::Amber,
                     tr(lang, "КОЛЛ", "CALL").to_string(),
                     match lang {
                         Lang::Ru => format!(
-                            "Спекулятивная рука ({}) — можно недорого зайти на флоп. Против крупного рейза лучше сбросить.",
+                            "Спекулятивная рука ({}), можно недорого зайти на флоп. Против крупного рейза лучше сбросить.",
                             hand_label
                         ),
                         Lang::En => format!(
@@ -303,10 +335,43 @@ pub fn coach_preflop(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PairKind {
+    Overpair,
+    TopPair,
+    MidOrLowPair,
+    BoardOnlyPair,
+}
+
+fn classify_one_pair(hole: [Card; 2], board: &[Card]) -> PairKind {
+    let h0 = hole[0].rank();
+    let h1 = hole[1].rank();
+    let max_board = board.iter().map(|c| c.rank()).max().unwrap_or(Rank::Two);
+
+    if h0 == h1 {
+        if h0 > max_board {
+            return PairKind::Overpair;
+        }
+        return PairKind::MidOrLowPair;
+    }
+
+    let h0_hits = board.iter().any(|c| c.rank() == h0);
+    let h1_hits = board.iter().any(|c| c.rank() == h1);
+
+    if !h0_hits && !h1_hits {
+        return PairKind::BoardOnlyPair;
+    }
+    if (h0_hits && h0 == max_board) || (h1_hits && h1 == max_board) {
+        return PairKind::TopPair;
+    }
+    PairKind::MidOrLowPair
+}
+
 pub fn coach_postflop(
     hole: [Card; 2],
     board: &[Card],
     equity_pct: f64,
+    opponents: usize,
     outs: Option<&OutsReport>,
     odds: &OddsResult,
     lang: Lang,
@@ -317,7 +382,20 @@ pub fn coach_postflop(
     all.extend_from_slice(board);
     let score = evaluate_best(&all);
     let cat = score.category();
-    let badge = cat.name(lang).to_string();
+    let pair_kind = if cat == HandCategory::OnePair {
+        Some(classify_one_pair(hole, board))
+    } else {
+        None
+    };
+    let badge = match (pair_kind, lang) {
+        (Some(PairKind::Overpair), Lang::Ru) => "Оверпара".to_string(),
+        (Some(PairKind::Overpair), Lang::En) => "Overpair".to_string(),
+        (Some(PairKind::TopPair), Lang::Ru) => "Топ-пара".to_string(),
+        (Some(PairKind::TopPair), Lang::En) => "Top Pair".to_string(),
+        (Some(PairKind::BoardOnlyPair), Lang::Ru) => "Пара на столе".to_string(),
+        (Some(PairKind::BoardOnlyPair), Lang::En) => "Board Pair".to_string(),
+        _ => cat.name(lang).to_string(),
+    };
     let free_check = odds.call <= 0.0;
 
     // Detect simple draw cues on Flop/Turn.
@@ -388,15 +466,19 @@ pub fn coach_postflop(
     };
 
     let has_big_draw = outs.is_some_and(|r| r.total_outs >= 8);
-    let strong_made = cat >= HandCategory::TwoPair;
+    let fair_share = 100.0 / (opponents.max(1) + 1) as f64;
+    let strong_equity_threshold = (fair_share * 1.65).min(60.0);
+    let strong_pair = matches!(pair_kind, Some(PairKind::Overpair) | Some(PairKind::TopPair));
+    let strong_made = cat >= HandCategory::TwoPair || strong_pair;
+    let board_only_pair = matches!(pair_kind, Some(PairKind::BoardOnlyPair));
 
     let (tone, headline, pot_sentence) = if free_check {
-        if strong_made || equity_pct >= 62.0 {
+        if strong_made || equity_pct >= strong_equity_threshold {
             (
                 CoachTone::Green,
                 tr(lang, "РЕЙЗ", "RAISE").to_string(),
                 match lang {
-                    Lang::Ru => "Бесплатный ход, но рука сильная — можно ставить самому для набора банка.",
+                    Lang::Ru => "Бесплатный ход, но рука сильная. Можно ставить самому, чтобы добрать банк.",
                     Lang::En => "It is free to check, and your hand is strong enough to bet for value.",
                 },
             )
@@ -405,27 +487,27 @@ pub fn coach_postflop(
                 CoachTone::Amber,
                 tr(lang, "КОЛЛ", "CALL").to_string(),
                 match lang {
-                    Lang::Ru => "Платить сейчас не нужно — спокойно посмотрите следующую карту.",
+                    Lang::Ru => "Платить сейчас не нужно. Спокойно посмотрите следующую карту.",
                     Lang::En => "Calling costs nothing right now, so take the next card calmly.",
                 },
             )
         }
-    } else if strong_made && odds.edge_pct >= 8.0 && equity_pct >= 60.0 {
+    } else if strong_made && (odds.edge_pct >= 6.0 || equity_pct >= strong_equity_threshold) && odds.edge_pct >= -2.0 {
         (
             CoachTone::Green,
             tr(lang, "РЕЙЗ", "RAISE").to_string(),
             match lang {
-                Lang::Ru => "У вас готовая сильная комбинация и большой перевес по шансам — выгодно повышать.",
-                Lang::En => "You hold a strong made hand with a clear edge, so raising builds value.",
+                Lang::Ru => "У вас сильная рука и заметный перевес над столом. Выгодно ставить или повышать.",
+                Lang::En => "You hold a strong hand with a clear edge against the table, so raising builds value.",
             },
         )
-    } else if odds.edge_pct > 2.5 {
+    } else if odds.edge_pct > 2.5 || (strong_pair && odds.edge_pct >= -5.0) {
         (
             CoachTone::Green,
             tr(lang, "КОЛЛ", "CALL").to_string(),
             match lang {
-                Lang::Ru => "Цена колла выгодная по сравнению с вашими шансами на победу.",
-                Lang::En => "The call price is good compared with your chance to win.",
+                Lang::Ru => "Рука и цена колла выгодные для ваших шансов на победу.",
+                Lang::En => "Your hand and the call price are favorable compared with your chances to win.",
             },
         )
     } else if odds.edge_pct >= -2.5 || (has_big_draw && odds.edge_pct >= -6.0) {
@@ -442,16 +524,25 @@ pub fn coach_postflop(
             CoachTone::Red,
             tr(lang, "ФОЛД", "FOLD").to_string(),
             match lang {
-                Lang::Ru => "Ставка слишком большая для текущих шансов — выгоднее сбросить карты.",
+                Lang::Ru => "Ставка слишком большая для текущих шансов. Выгоднее сбросить карты.",
                 Lang::En => "The bet is too large for your current chances, so folding saves chips.",
             },
         )
     };
 
-    let made_sentence = match lang {
-        Lang::Ru => format!("Сейчас у вас: {}.", cat.name(lang)),
-        Lang::En => format!("Right now you have: {}.", cat.name(lang)),
+    let made_sentence = match (pair_kind, lang) {
+        (Some(PairKind::Overpair), Lang::Ru) => "Сейчас у вас оверпара (карманная пара старше всех карт на столе).".to_string(),
+        (Some(PairKind::Overpair), Lang::En) => "Right now you have an overpair (your pocket pair beats every board card).".to_string(),
+        (Some(PairKind::TopPair), Lang::Ru) => "Сейчас у вас топ-пара (совпадение со старшей картой на столе).".to_string(),
+        (Some(PairKind::TopPair), Lang::En) => "Right now you have top pair (matched the highest card on the board).".to_string(),
+        (Some(PairKind::BoardOnlyPair), Lang::Ru) => "Пара лежит только на столе, ваши карты с ней не совпали.".to_string(),
+        (Some(PairKind::BoardOnlyPair), Lang::En) => "The pair is only on the board; your hole cards did not pair it.".to_string(),
+        _ => match lang {
+            Lang::Ru => format!("Сейчас у вас: {}.", cat.name(lang)),
+            Lang::En => format!("Right now you have: {}.", cat.name(lang)),
+        },
     };
+    let _ = board_only_pair;
 
     let explanation = if let Some(draw) = draw_note {
         format!("{} {} {}", made_sentence, draw, pot_sentence)
@@ -559,12 +650,17 @@ mod tests {
     #[test]
     fn preflop_tiers_and_verdicts_ru_and_en() {
         assert_eq!(CoachTier::classify_preflop(c("As"), c("Ah")), CoachTier::Premium);
+        assert_eq!(CoachTier::classify_preflop(c("Jh"), c("Jd")), CoachTier::Premium);
         assert_eq!(CoachTier::classify_preflop(c("As"), c("Ks")), CoachTier::Premium);
-        assert_eq!(CoachTier::classify_preflop(c("Jh"), c("Jd")), CoachTier::Strong);
+        assert_eq!(CoachTier::classify_preflop(c("10h"), c("10d")), CoachTier::Strong);
         assert_eq!(CoachTier::classify_preflop(c("As"), c("Qd")), CoachTier::Strong);
+        assert_eq!(CoachTier::classify_preflop(c("Ks"), c("Qd")), CoachTier::Strong);
+        assert_eq!(CoachTier::classify_preflop(c("As"), c("Jd")), CoachTier::Strong);
         assert_eq!(CoachTier::classify_preflop(c("7s"), c("6s")), CoachTier::Playable);
         assert_eq!(CoachTier::classify_preflop(c("5c"), c("5d")), CoachTier::Playable);
         assert_eq!(CoachTier::classify_preflop(c("Ks"), c("4s")), CoachTier::Speculative);
+        assert_eq!(CoachTier::classify_preflop(c("As"), c("5d")), CoachTier::Speculative);
+        assert_eq!(CoachTier::classify_preflop(c("Ks"), c("9d")), CoachTier::Speculative);
         assert_eq!(CoachTier::classify_preflop(c("7c"), c("2d")), CoachTier::Trash);
         assert_eq!(CoachTier::classify_preflop(c("8h"), c("3s")), CoachTier::Trash);
 
@@ -576,6 +672,11 @@ mod tests {
         assert_eq!(aa_en.headline, "RAISE");
         assert!(aa_ru.badge.contains("Премиум"));
         assert!(aa_en.badge.contains("Premium"));
+
+        // Playable hand in a multiway pot facing a moderate bet should stay CALL, not FOLD
+        let mw_odds = compute_odds(22.0, 100.0, 50.0);
+        let kjo_mw = coach_preflop([c("Ks"), c("Jd")], 22.0, &mw_odds, Lang::Ru);
+        assert_ne!(kjo_mw.tone, CoachTone::Red);
 
         let trash_odds = compute_odds(32.0, 100.0, 100.0);
         let t_ru = coach_preflop([c("7c"), c("2d")], 32.0, &trash_odds, Lang::Ru);
@@ -595,26 +696,46 @@ mod tests {
         // Strong made hand (trips/set)
         let board_set = [c("As"), c("7d"), c("2c")];
         let set_odds = compute_odds(92.0, 100.0, 50.0);
-        let set_advice = coach_postflop([c("7h"), c("7c")], &board_set, 92.0, None, &set_odds, Lang::En);
+        let set_advice = coach_postflop([c("7h"), c("7c")], &board_set, 92.0, 1, None, &set_odds, Lang::En);
         assert_eq!(set_advice.tone, CoachTone::Green);
         assert_eq!(set_advice.headline, "RAISE");
         assert!(set_advice.explanation.contains("Three of a Kind"));
+
+        // Overpair (QQ on J 8 3) in a 5-opponent multiway pot stays Green RAISE/CALL
+        let board_op = [c("Jh"), c("8d"), c("3c")];
+        let op_odds = compute_odds(35.0, 100.0, 40.0); // required = 28.57%, fair share = 16.67%
+        let op_ru = coach_postflop([c("Qs"), c("Qd")], &board_op, 35.0, 5, None, &op_odds, Lang::Ru);
+        assert_eq!(op_ru.tone, CoachTone::Green);
+        assert_eq!(op_ru.badge, "Оверпара");
+
+        // Top pair (AK on K 8 3) in a 4-opponent multiway pot stays Green
+        let board_tp = [c("Kh"), c("8d"), c("3c")];
+        let tp_odds = compute_odds(38.0, 100.0, 40.0);
+        let tp_ru = coach_postflop([c("As"), c("Kd")], &board_tp, 38.0, 4, None, &tp_odds, Lang::Ru);
+        assert_eq!(tp_ru.tone, CoachTone::Green);
+        assert_eq!(tp_ru.badge, "Топ-пара");
+
+        // Board-only pair warns clearly
+        let board_bp = [c("Kd"), c("Kc"), c("4s")];
+        let bp_odds = compute_odds(15.0, 100.0, 50.0);
+        let bp_ru = coach_postflop([c("7c"), c("3h")], &board_bp, 15.0, 3, None, &bp_odds, Lang::Ru);
+        assert_eq!(bp_ru.badge, "Пара на столе");
 
         // Flush draw on flop (Ah Kh on Qh 7h 2c) with cheap call
         let board_fd = [c("Qh"), c("7h"), c("2c")];
         let outs = compute_outs([c("Ah"), c("Kh")], &board_fd);
         let fd_odds = compute_odds(52.0, 100.0, 30.0);
-        let fd_ru = coach_postflop([c("Ah"), c("Kh")], &board_fd, 52.0, outs.as_ref(), &fd_odds, Lang::Ru);
+        let fd_ru = coach_postflop([c("Ah"), c("Kh")], &board_fd, 52.0, 1, outs.as_ref(), &fd_odds, Lang::Ru);
         assert_eq!(fd_ru.tone, CoachTone::Green);
         assert!(fd_ru.explanation.contains("флеш-дро"));
 
-        let fd_en = coach_postflop([c("Ah"), c("Kh")], &board_fd, 52.0, outs.as_ref(), &fd_odds, Lang::En);
+        let fd_en = coach_postflop([c("Ah"), c("Kh")], &board_fd, 52.0, 1, outs.as_ref(), &fd_odds, Lang::En);
         assert!(fd_en.explanation.contains("flush draw"));
 
         // Weak high card facing oversized bet
         let board_dry = [c("Kd"), c("Jc"), c("4s"), c("9h"), c("2d")];
         let bad_odds = compute_odds(8.0, 100.0, 150.0);
-        let fold_ru = coach_postflop([c("7c"), c("3h")], &board_dry, 8.0, None, &bad_odds, Lang::Ru);
+        let fold_ru = coach_postflop([c("7c"), c("3h")], &board_dry, 8.0, 1, None, &bad_odds, Lang::Ru);
         assert_eq!(fold_ru.tone, CoachTone::Red);
         assert_eq!(fold_ru.headline, "ФОЛД");
     }

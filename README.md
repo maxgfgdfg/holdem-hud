@@ -20,7 +20,7 @@ Note on EV math: `pot` means the current pot on the table including the opponent
 - Beginner Mode (`Новичок` / `Beginner`, on by default) shows a traffic-light verdict (`RAISE` / `CALL` / `FOLD`), a simple win-chance bar, and a short plain explanation of your starting hand, made hand, draws, and bet price. Raw EV and pot-odds numbers stay tucked behind an expandable `Pro math` toggle until you want them, or turn Beginner Mode off to show full Pro stats immediately.
 - 1-click Hand Rankings Cheat Sheet (`Шпаргалка` / `Hands`) listing all 10 hands from Royal Flush to High Card with example cards and highlighting your current hand.
 - 1-click 52-card grid for Hole 1, Hole 2, Flop 1-3, Turn, and River. Clicking a filled slot or an already placed card clears it.
-- Quick text input accepts spaced or compact card strings, case-insensitive, with or without `|`: for example `As Kh | Td Js Qh`, `as kh td js qh`, `AsKh`, or `askh tdjsqh`. Press Enter or click `OK` to apply.
+- Quick text input accepts spaced or compact card strings, case-insensitive, with or without `|`, using either `10` or `T` for tens: for example `As Kh | 10d Js Qh`, `as10h tdjsqh`, `As10h`, or `AsKh`. Press Enter or click `OK` to apply.
 - In-window hotkeys when the HUD has focus: `/` focuses quick input, `Backspace` (outside text fields) removes the last filled card from River back to Hole 1, and `Esc` or `Ctrl+R` archives the current hand (if both hole cards are set) and clears the board for a new hand.
 - 1-click pot chips (`+100`, `+500`, `+1K`, `+5K`, `0` reset) and `To Call` pot-fraction buttons (`1/3`, `1/2`, `2/3`, `Pot`, `2x`).
 - Collapsible hand history storing the last 25 archived hands in memory with cards, equity, pot/call, EV, and action cue. Click any row to load it back onto the board, or click `Clear` to empty the list.
@@ -65,7 +65,7 @@ MIT, 2026 Elliot Alderson.
 - Режим новичка (`Новичок` / `Beginner`, включен по умолчанию) показывает крупный светофор с вердиктом (`РЕЙЗ` / `КОЛЛ` / `ФОЛД`), простую шкалу шанса на победу и понятное объяснение руки, дро и цены колла. Подробные расчеты EV и шансов банка убраны в раскрывающийся блок `Цифры Pro`, либо можно отключить режим новичка и видеть всю статистику сразу.
 - Шпаргалка комбинаций в один клик (`Шпаргалка` / `Hands`): все 10 рук от роял-флеша до старшей карты с примерами и подсветкой вашей текущей комбинации.
 - Матрица 52 карт в один клик для карманных карт, флопа, терна и ривера. Повторный клик по занятой карте или по слоту убирает ее.
-- Быстрый текстовый ввод понимает пробелы и слитные пары без учета регистра, с разделителем `|` или без него: `As Kh | Td Js Qh`, `as kh td js qh`, `AsKh`, `askh tdjsqh`. Подтверждение через Enter или `OK`.
+- Быстрый текстовый ввод понимает пробелы и слитные пары без учета регистра, с разделителем `|` или без него; для десятки работают и `10`, и `T`: `As Kh | 10d Js Qh`, `as10h tdjsqh`, `As10h`, `AsKh`. Подтверждение через Enter или `OK`.
 - Горячие клавиши внутри окна: `/` переводит фокус в строку ввода карт, `Backspace` (вне текстовых полей) убирает последнюю карту от ривера к первой карманной, а `Esc` или `Ctrl+R` сохраняет текущую раздачу в историю (если заданы обе карманные карты) и очищает стол.
 - Быстрые кнопки банка (`+100`, `+500`, `+1K`, `+5K`, сброс `0`) и доли банка для колла (`1/3`, `1/2`, `2/3`, `Pot`, `2x`).
 - Сворачиваемая история последних 25 раздач в памяти (карты, эквити, банк/колл, EV и подсказка). Клик по строке возвращает раздачу на стол, кнопка `Очистить` удаляет список.

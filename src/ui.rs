@@ -1,13 +1,19 @@
-use eframe::egui::{self, Align, Color32, FontId, Layout, Margin, RichText, Rounding, Stroke, Vec2};
+use eframe::egui::{
+    self, Align, Color32, Event, FontId, Key, Layout, Margin, Modifiers, RichText, Rounding,
+    ScrollArea, Stroke, Vec2,
+};
 
+use crate::history::{format_chip_compact, last_filled_slot, pot_fraction_call, HandHistory, HistoryEntry};
 use crate::poker::{
     compute_odds, compute_outs, describe_hand, evaluate_best, parse_hand_input, preflop_notation,
     preflop_tier, simulate_equity, Card, EquityResult, Lang, OddsResult, OutsReport, Rank, Suit,
 };
 
-pub const FULL_SIZE: [f32; 2] = [476.0, 594.0];
-pub const COMPACT_SIZE: [f32; 2] = [436.0, 290.0];
+pub const FULL_SIZE: [f32; 2] = [480.0, 668.0];
+pub const COMPACT_SIZE: [f32; 2] = [440.0, 376.0];
+const HISTORY_EXPAND_H: f32 = 152.0;
 const DEFAULT_ITERATIONS: u32 = 20_000;
+const QUICK_INPUT_ID: &str = "quick_card_input";
 
 #[derive(Clone, PartialEq, Eq)]
 struct CacheKey {
@@ -21,18 +27,22 @@ pub struct HoldemHudApp {
     always_on_top: bool,
     opacity: f32,
     compact: bool,
+    history_open: bool,
 
     /// [Hole1, Hole2, Flop1, Flop2, Flop3, Turn, River]
     slots: [Option<Card>; 7],
     active_slot: usize,
     quick_input: String,
     input_error: Option<String>,
+    focus_quick_input: bool,
 
     opponents: usize,
     pot: f64,
     call: f64,
     iterations: u32,
     sim_nonce: u64,
+
+    history: HandHistory,
 
     cache_key: Option<CacheKey>,
     cached_equity: Option<EquityResult>,
@@ -48,15 +58,18 @@ impl Default for HoldemHudApp {
             always_on_top: true,
             opacity: 0.93,
             compact: false,
+            history_open: false,
             slots: [None; 7],
             active_slot: 0,
             quick_input: String::new(),
             input_error: None,
+            focus_quick_input: false,
             opponents: 1,
             pot: 100.0,
             call: 25.0,
             iterations: DEFAULT_ITERATIONS,
             sim_nonce: 0x51A7_E9C3_2026_0001,
+            history: HandHistory::default(),
             cache_key: None,
             cached_equity: None,
             cached_outs: None,
@@ -67,6 +80,20 @@ impl Default for HoldemHudApp {
 }
 
 impl HoldemHudApp {
+    fn target_window_size(&self) -> Vec2 {
+        let base = if self.compact {
+            COMPACT_SIZE
+        } else {
+            FULL_SIZE
+        };
+        let extra_h = if self.history_open {
+            HISTORY_EXPAND_H
+        } else {
+            0.0
+        };
+        Vec2::new(base[0], base[1] + extra_h)
+    }
+
     fn hole(&self) -> Option<[Card; 2]> {
         match (self.slots[0], self.slots[1]) {
             (Some(a), Some(b)) => Some([a, b]),
@@ -136,7 +163,44 @@ impl HoldemHudApp {
         self.invalidate_cache();
     }
 
+    fn pop_last_card(&mut self) {
+        if let Some(idx) = last_filled_slot(&self.slots) {
+            self.clear_slot(idx);
+        }
+    }
+
+    fn archive_current_hand(&mut self) {
+        if self.hole().is_none() {
+            return;
+        }
+        self.ensure_computed();
+        if let Some(eq) = self.cached_equity {
+            let odds = compute_odds(eq.equity_pct, self.pot, self.call);
+            self.history.push(HistoryEntry {
+                slots: self.slots,
+                opponents: self.opponents,
+                pot: self.pot,
+                call: self.call,
+                equity_pct: eq.equity_pct,
+                call_ev: odds.call_ev,
+                action: odds.action,
+            });
+        }
+    }
+
+    fn load_history_entry(&mut self, entry: HistoryEntry) {
+        self.slots = entry.slots;
+        self.opponents = entry.opponents.clamp(1, 8);
+        self.pot = entry.pot.max(0.0);
+        self.call = entry.call.max(0.0);
+        self.active_slot = self.next_empty_slot(0);
+        self.input_error = None;
+        self.sync_quick_input();
+        self.invalidate_cache();
+    }
+
     fn new_hand(&mut self) {
+        self.archive_current_hand();
         self.slots = [None; 7];
         self.active_slot = 0;
         self.quick_input.clear();
@@ -157,11 +221,60 @@ impl HoldemHudApp {
                 }
                 self.active_slot = self.next_empty_slot(0);
                 self.input_error = None;
+                self.sync_quick_input();
                 self.invalidate_cache();
             }
             Err(err) => {
                 self.input_error = Some(err);
             }
+        }
+    }
+
+    fn handle_hotkeys(&mut self, ctx: &egui::Context) {
+        let typing = ctx.wants_keyboard_input();
+
+        // Esc or Ctrl+R always starts a new hand (archiving current hand if >=2 hole cards set)
+        let new_hand_pressed = ctx.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::Escape)
+                || i.consume_key(Modifiers::CTRL, Key::R)
+                || i.consume_key(Modifiers::COMMAND, Key::R)
+        });
+        if new_hand_pressed {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            self.new_hand();
+            return;
+        }
+
+        if typing {
+            return;
+        }
+
+        // `/` focuses quick card input (expanding out of compact mode if needed)
+        let slash_pressed = ctx.input_mut(|i| {
+            let hit = i.consume_key(Modifiers::NONE, Key::Slash);
+            if hit {
+                i.events.retain(|e| !matches!(e, Event::Text(s) if s == "/"));
+            }
+            hit
+        });
+        if slash_pressed {
+            if self.compact {
+                self.compact = false;
+                let size = self.target_window_size();
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
+            self.focus_quick_input = true;
+            return;
+        }
+
+        // Backspace removes the last filled card when not typing in a text field
+        let backspace_pressed = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace));
+        if backspace_pressed {
+            self.pop_last_card();
         }
     }
 
@@ -289,7 +402,6 @@ impl HoldemHudApp {
         child_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
 
-            // Close
             let close_btn = egui::Button::new(
                 RichText::new("×")
                     .size(14.0)
@@ -307,7 +419,6 @@ impl HoldemHudApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
 
-            // Minimize
             let min_btn = egui::Button::new(
                 RichText::new("–")
                     .size(13.0)
@@ -325,7 +436,6 @@ impl HoldemHudApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
 
-            // Language toggle
             let lang_label = match self.lang {
                 Lang::Ru => "RU",
                 Lang::En => "EN",
@@ -348,7 +458,6 @@ impl HoldemHudApp {
                 };
             }
 
-            // Compact mode toggle
             let mode_label = if self.compact {
                 self.t("ПОЛН", "FULL")
             } else {
@@ -367,15 +476,10 @@ impl HoldemHudApp {
                 .clicked()
             {
                 self.compact = !self.compact;
-                let target = if self.compact {
-                    COMPACT_SIZE
-                } else {
-                    FULL_SIZE
-                };
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::from(target)));
+                let size = self.target_window_size();
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
             }
 
-            // Always on top pin toggle
             let pin_btn = pill_button(
                 "PIN",
                 self.always_on_top,
@@ -497,7 +601,14 @@ impl HoldemHudApp {
                         .stroke(Stroke::new(1.0_f32, self.border_subtle()))
                         .rounding(Rounding::same(6.0))
                         .min_size(Vec2::new(62.0, 34.0));
-                        if ui.add(reset_btn).clicked() {
+                        if ui
+                            .add(reset_btn)
+                            .on_hover_text(self.t(
+                                "Esc / Ctrl+R — сохранить в историю и очистить",
+                                "Esc / Ctrl+R — archive to history & clear",
+                            ))
+                            .clicked()
+                        {
                             self.new_hand();
                         }
                     });
@@ -508,12 +619,18 @@ impl HoldemHudApp {
     fn draw_quick_input(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            let input_id = egui::Id::new(QUICK_INPUT_ID);
             let edit = egui::TextEdit::singleline(&mut self.quick_input)
+                .id(input_id)
                 .font(FontId::monospace(12.0))
-                .hint_text("As Kh | Td Js Qh")
+                .hint_text("AsKh | TdJsQh  (/)")
                 .desired_width(ui.available_width() - 48.0);
             let resp = ui.add(edit);
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if self.focus_quick_input {
+                resp.request_focus();
+                self.focus_quick_input = false;
+            }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.apply_quick_input();
             }
             let ok_btn = egui::Button::new(
@@ -663,7 +780,6 @@ impl HoldemHudApp {
                 let eq = self.cached_equity.unwrap_or_default();
                 let board_len = self.board().len();
 
-                // Top row: hand badge + preflop tier + sim metadata
                 ui.horizontal(|ui| {
                     let hand_text = match self.lang {
                         Lang::Ru => self.cached_hand_ru.as_deref().unwrap_or(""),
@@ -703,7 +819,6 @@ impl HoldemHudApp {
 
                 ui.add_space(6.0);
 
-                // Live stacked equity bar
                 let bar_w = ui.available_width();
                 let bar_h = 10.0;
                 let (bar_rect, _) =
@@ -734,7 +849,6 @@ impl HoldemHudApp {
 
                 ui.add_space(5.0);
 
-                // Tabular readout row
                 ui.horizontal(|ui| {
                     stat_inline(
                         ui,
@@ -771,7 +885,6 @@ impl HoldemHudApp {
                     });
                 });
 
-                // Outs breakdown on Flop / Turn
                 if let Some(ref outs) = self.cached_outs {
                     ui.add_space(6.0);
                     ui.painter().line_segment(
@@ -839,7 +952,7 @@ impl HoldemHudApp {
             .rounding(Rounding::same(8.0))
             .inner_margin(Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
-                // Input row: Pot, Call, Opponents
+                // Row 1: Pot, Call, Opponents
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(self.t("Банк", "Pot"))
@@ -894,6 +1007,66 @@ impl HoldemHudApp {
                                 .size(11.0)
                                 .color(Color32::from_rgb(148, 163, 184)),
                         );
+                    });
+                });
+
+                // Row 2: 1-click Pot chip increments and To Call pot-fraction presets
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let pot_chips: [(&str, f64); 4] = [
+                        ("+100", 100.0),
+                        ("+500", 500.0),
+                        ("+1K", 1000.0),
+                        ("+5K", 5000.0),
+                    ];
+                    let alpha = self.scale_alpha(200);
+                    for (label, delta) in pot_chips {
+                        let btn = preset_chip_button(
+                            label,
+                            Color32::from_rgb(16, 185, 129),
+                            alpha,
+                        );
+                        if ui.add(btn).clicked() {
+                            self.pot = (self.pot + delta).clamp(0.0, 10_000_000.0);
+                        }
+                    }
+                    let zero_btn = preset_chip_button(
+                        "0",
+                        Color32::from_rgb(148, 163, 184),
+                        alpha,
+                    );
+                    if ui
+                        .add(zero_btn)
+                        .on_hover_text(self.t("Сбросить банк", "Reset pot to 0"))
+                        .clicked()
+                    {
+                        self.pot = 0.0;
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        let fracs: [(&str, f64, f64); 5] = [
+                            ("2x", 2.0, 1.0),
+                            ("Pot", 1.0, 1.0),
+                            ("2/3", 2.0, 3.0),
+                            ("1/2", 1.0, 2.0),
+                            ("1/3", 1.0, 3.0),
+                        ];
+                        for (label, num, den) in fracs {
+                            let btn = preset_chip_button(
+                                label,
+                                Color32::from_rgb(56, 189, 248),
+                                alpha,
+                            );
+                            if ui
+                                .add(btn)
+                                .on_hover_text(self.t("Доля от банка в Колл", "Set Call from Pot"))
+                                .clicked()
+                            {
+                                self.call = pot_fraction_call(self.pot, num, den);
+                            }
+                        }
                     });
                 });
 
@@ -983,6 +1156,160 @@ impl HoldemHudApp {
             });
     }
 
+    fn draw_history_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut selected: Option<HistoryEntry> = None;
+        let count = self.history.len();
+
+        egui::Frame::none()
+            .fill(self.bg_panel())
+            .stroke(Stroke::new(1.0_f32, self.border_subtle()))
+            .rounding(Rounding::same(8.0))
+            .inner_margin(Margin::symmetric(8.0, 5.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let arrow = if self.history_open { "▾" } else { "▸" };
+                    let title = format!("{} {} ({})", arrow, self.t("История", "History"), count);
+                    let toggle_btn = egui::Button::new(
+                        RichText::new(title)
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::from_rgb(203, 213, 225)),
+                    )
+                    .frame(false);
+                    if ui.add(toggle_btn).clicked() {
+                        self.history_open = !self.history_open;
+                        let size = self.target_window_size();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.history_open && !self.history.is_empty() {
+                            let clear_btn = preset_chip_button(
+                                self.t("Очистить", "Clear"),
+                                Color32::from_rgb(248, 113, 113),
+                                self.scale_alpha(190),
+                            );
+                            if ui.add(clear_btn).clicked() {
+                                self.history.clear();
+                            }
+                        } else {
+                            ui.label(
+                                RichText::new(self.t(
+                                    "Esc: новая · / ввод · Bksp: назад",
+                                    "Esc: new · / input · Bksp: undo",
+                                ))
+                                .size(9.5)
+                                .color(Color32::from_rgb(100, 116, 139)),
+                            );
+                        }
+                    });
+                });
+
+                if self.history_open {
+                    ui.add_space(4.0);
+                    if self.history.is_empty() {
+                        ui.label(
+                            RichText::new(self.t(
+                                "Архив пуст — завершенные раздачи появятся здесь",
+                                "Empty — archived hands appear here after New Hand",
+                            ))
+                            .size(10.5)
+                            .color(Color32::from_rgb(100, 116, 139)),
+                        );
+                    } else {
+                        ScrollArea::vertical()
+                            .id_salt("hand_history_scroll")
+                            .max_height(118.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                for entry in self.history.entries() {
+                                    let board_txt = entry.board_summary();
+                                    let board_disp = if board_txt.is_empty() {
+                                        self.t("префлоп", "preflop").to_string()
+                                    } else {
+                                        board_txt
+                                    };
+                                    let rgb = entry.action.rgb();
+                                    let accent = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                                    let ev_str = if entry.call_ev >= 0.0 {
+                                        format!("+${:.1}", entry.call_ev)
+                                    } else {
+                                        format!("-${:.1}", entry.call_ev.abs())
+                                    };
+                                    let row_fill = Color32::from_rgba_unmultiplied(
+                                        26,
+                                        34,
+                                        48,
+                                        self.scale_alpha(220),
+                                    );
+                                    let (rect, resp) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), 24.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let stroke = if resp.hovered() {
+                                        Stroke::new(1.0_f32, accent)
+                                    } else {
+                                        Stroke::new(1.0_f32, self.border_subtle())
+                                    };
+                                    ui.painter().rect(rect, Rounding::same(4.0), row_fill, stroke);
+
+                                    let mut row_ui = ui.new_child(
+                                        egui::UiBuilder::new()
+                                            .max_rect(rect.shrink2(Vec2::new(6.0, 0.0)))
+                                            .layout(Layout::left_to_right(Align::Center)),
+                                    );
+                                    row_ui.label(
+                                        RichText::new(entry.hole_summary())
+                                            .size(11.0)
+                                            .strong()
+                                            .color(Color32::from_rgb(241, 245, 249)),
+                                    );
+                                    row_ui.label(
+                                        RichText::new(format!("| {}", board_disp))
+                                            .size(10.0)
+                                            .color(Color32::from_rgb(148, 163, 184)),
+                                    );
+                                    row_ui.with_layout(
+                                        Layout::right_to_left(Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} {}",
+                                                    ev_str,
+                                                    entry.action.label(self.lang)
+                                                ))
+                                                .font(FontId::monospace(9.5))
+                                                .strong()
+                                                .color(accent),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{:.0}% · ${}/${}",
+                                                    entry.equity_pct,
+                                                    format_chip_compact(entry.pot),
+                                                    format_chip_compact(entry.call)
+                                                ))
+                                                .font(FontId::monospace(9.5))
+                                                .color(Color32::from_rgb(203, 213, 225)),
+                                            );
+                                        },
+                                    );
+
+                                    if resp.clicked() {
+                                        selected = Some(entry.clone());
+                                    }
+                                }
+                            });
+                    }
+                }
+            });
+
+        if let Some(entry) = selected {
+            self.load_history_entry(entry);
+        }
+    }
+
     fn draw_footer(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(
@@ -1017,6 +1344,7 @@ impl eframe::App for HoldemHudApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_hotkeys(ctx);
         self.ensure_computed();
 
         egui::CentralPanel::default()
@@ -1043,6 +1371,7 @@ impl eframe::App for HoldemHudApp {
                             }
                             self.draw_equity_and_hand(ui);
                             self.draw_controls_and_ev(ui);
+                            self.draw_history_panel(ui, ctx);
                             self.draw_footer(ui);
                         });
                 });
@@ -1077,6 +1406,19 @@ fn pill_button(
         .stroke(border)
         .rounding(Rounding::same(5.0))
         .min_size(min_size)
+}
+
+fn preset_chip_button(text: &str, accent: Color32, alpha: u8) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).size(9.5).strong().color(accent))
+        .fill(Color32::from_rgba_unmultiplied(
+            accent.r(),
+            accent.g(),
+            accent.b(),
+            (alpha / 7).max(20),
+        ))
+        .stroke(Stroke::new(1.0_f32, accent.linear_multiply(0.55)))
+        .rounding(Rounding::same(4.0))
+        .min_size(Vec2::new(28.0, 18.0))
 }
 
 fn badge_chip(ui: &mut egui::Ui, text: &str, accent: Color32, bg_alpha: u8) {

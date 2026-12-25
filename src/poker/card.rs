@@ -270,7 +270,7 @@ impl fmt::Display for Card {
 
 fn parse_card_segment(segment: &str, lang: Lang) -> Result<Vec<Card>, String> {
     let mut cards = Vec::new();
-    for raw_token in segment.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+    for raw_token in segment.split(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '-') {
         let tok = raw_token.trim();
         if tok.is_empty() {
             continue;
@@ -279,7 +279,7 @@ fn parse_card_segment(segment: &str, lang: Lang) -> Result<Vec<Card>, String> {
             cards.push(c);
             continue;
         }
-        // Fallback: parse packed tokens like "AsKh" or "10hJs"
+        // Fallback: parse packed tokens like "AsKh", "askh", "tdjsqh", or "10hJs"
         let chars: Vec<char> = tok.chars().collect();
         let mut i = 0;
         while i < chars.len() {
@@ -315,32 +315,44 @@ fn parse_card_segment(segment: &str, lang: Lang) -> Result<Vec<Card>, String> {
     Ok(cards)
 }
 
-/// Parses quick hand input such as `"As Kh | Td Js Qh"`, `"AsKh|TdJsQh"`, or `"As Kh"`.
+/// Parses quick hand input such as `"As Kh | Td Js Qh"`, `"as kh td js qh"`,
+/// `"AsKh"`, `"askh tdjsqh"`, or `"AsKh|10dJsQh"`.
 pub fn parse_hand_input(input: &str, lang: Lang) -> Result<(Vec<Card>, Vec<Card>), String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
 
-    let mut parts = trimmed.splitn(2, ['|', '/']);
-    let hole_str = parts.next().unwrap_or("");
-    let board_str = parts.next().unwrap_or("");
-
-    let hole = parse_card_segment(hole_str, lang)?;
-    let board = parse_card_segment(board_str, lang)?;
-
-    if hole.len() > 2 {
-        return Err(match lang {
-            Lang::Ru => "Максимум 2 карманные карты".to_string(),
-            Lang::En => "Maximum 2 hole cards".to_string(),
-        });
-    }
-    if board.len() > 5 {
-        return Err(match lang {
-            Lang::Ru => "Максимум 5 карт на столе".to_string(),
-            Lang::En => "Maximum 5 board cards".to_string(),
-        });
-    }
+    let (hole, board) = if trimmed.contains('|') || trimmed.contains('/') {
+        let mut parts = trimmed.splitn(2, ['|', '/']);
+        let hole_str = parts.next().unwrap_or("");
+        let board_str = parts.next().unwrap_or("");
+        let h = parse_card_segment(hole_str, lang)?;
+        let b = parse_card_segment(board_str, lang)?;
+        if h.len() > 2 {
+            return Err(match lang {
+                Lang::Ru => "Максимум 2 карманные карты".to_string(),
+                Lang::En => "Maximum 2 hole cards".to_string(),
+            });
+        }
+        if b.len() > 5 {
+            return Err(match lang {
+                Lang::Ru => "Максимум 5 карт на столе".to_string(),
+                Lang::En => "Maximum 5 board cards".to_string(),
+            });
+        }
+        (h, b)
+    } else {
+        let all = parse_card_segment(trimmed, lang)?;
+        if all.len() > 7 {
+            return Err(match lang {
+                Lang::Ru => "Максимум 7 карт (2 в руке + 5 на столе)".to_string(),
+                Lang::En => "Maximum 7 cards (2 hole + 5 board)".to_string(),
+            });
+        }
+        let split = all.len().min(2);
+        (all[..split].to_vec(), all[split..].to_vec())
+    };
 
     let mut seen: u64 = 0;
     for c in hole.iter().chain(board.iter()) {
@@ -397,7 +409,50 @@ mod tests {
         assert_eq!(b2.len(), 4);
 
         assert!(parse_hand_input("As As | Td Js Qh", Lang::En).is_err());
-        assert!(parse_hand_input("As Kh Qd", Lang::En).is_err());
         assert!(parse_hand_input("As Kh | 2c 3c 4c 5c 6c 7c", Lang::En).is_err());
+        assert!(parse_hand_input("As Kh Qd | 2c 3d", Lang::En).is_err());
+    }
+
+    #[test]
+    fn parse_compact_and_unseparated_inputs() {
+        let (h1, b1) = parse_hand_input("AsKh", Lang::En).unwrap();
+        assert_eq!(
+            h1,
+            vec![
+                Card::new(Rank::Ace, Suit::Spades),
+                Card::new(Rank::King, Suit::Hearts)
+            ]
+        );
+        assert!(b1.is_empty());
+
+        let (h2, b2) = parse_hand_input("askh tdjsqh", Lang::Ru).unwrap();
+        assert_eq!(h2, h1);
+        assert_eq!(
+            b2,
+            vec![
+                Card::new(Rank::Ten, Suit::Diamonds),
+                Card::new(Rank::Jack, Suit::Spades),
+                Card::new(Rank::Queen, Suit::Hearts)
+            ]
+        );
+
+        let (h3, b3) = parse_hand_input("as kh td js qh", Lang::En).unwrap();
+        assert_eq!(h3, h1);
+        assert_eq!(b3, b2);
+
+        let (h4, b4) = parse_hand_input("AsKh10dJsQh2c9s", Lang::En).unwrap();
+        assert_eq!(h4.len(), 2);
+        assert_eq!(b4.len(), 5);
+
+        let (h5, b5) = parse_hand_input("As,Kh - Td;Js Qh", Lang::En).unwrap();
+        assert_eq!(h5, h1);
+        assert_eq!(b5, b2);
+
+        // Errors: duplicate in compact string, too many cards, invalid rank/suit
+        assert!(parse_hand_input("AsKhAs", Lang::En).is_err());
+        assert!(parse_hand_input("askh tdjsqh 2c 3d 4h", Lang::En).is_err());
+        assert!(parse_hand_input("AsK", Lang::En).is_err());
+        assert!(parse_hand_input("AsKx", Lang::En).is_err());
+        assert!(parse_hand_input("ZzKh", Lang::Ru).is_err());
     }
 }

@@ -240,22 +240,31 @@ pub fn preflop_tier(c1: Card, c2: Card) -> PreflopTier {
     if suited {
         match (hi, lo) {
             (Rank::Ace, Rank::King) => PreflopTier::Premium,
-            (Rank::Ace, Rank::Queen) | (Rank::Ace, Rank::Jack) | (Rank::King, Rank::Queen) => {
-                PreflopTier::Strong
-            }
+            (Rank::Ace, Rank::Queen)
+            | (Rank::Ace, Rank::Jack)
+            | (Rank::Ace, Rank::Ten)
+            | (Rank::King, Rank::Queen)
+            | (Rank::King, Rank::Jack) => PreflopTier::Strong,
             (Rank::Ace, _) => PreflopTier::Playable,
             (Rank::King, lo) if lo >= Rank::Nine => PreflopTier::Playable,
             (Rank::Queen, lo) if lo >= Rank::Nine => PreflopTier::Playable,
             (Rank::Jack, lo) if lo >= Rank::Nine => PreflopTier::Playable,
             (Rank::Ten, Rank::Nine)
+            | (Rank::Ten, Rank::Eight)
             | (Rank::Nine, Rank::Eight)
+            | (Rank::Nine, Rank::Seven)
             | (Rank::Eight, Rank::Seven)
+            | (Rank::Eight, Rank::Six)
             | (Rank::Seven, Rank::Six)
-            | (Rank::Six, Rank::Five) => PreflopTier::Playable,
+            | (Rank::Six, Rank::Five)
+            | (Rank::Five, Rank::Four) => PreflopTier::Playable,
             (Rank::King, _) => PreflopTier::Marginal,
-            (Rank::Queen, lo) if lo >= Rank::Six => PreflopTier::Marginal,
+            (Rank::Queen, lo) if lo >= Rank::Five => PreflopTier::Marginal,
+            (Rank::Jack, Rank::Eight)
+            | (Rank::Seven, Rank::Five)
+            | (Rank::Six, Rank::Four)
+            | (Rank::Five, Rank::Three) => PreflopTier::Marginal,
             _ if gap <= 2 && lv >= 4 => PreflopTier::Marginal,
-            _ if gap == 1 && lv >= 3 => PreflopTier::Marginal,
             _ => PreflopTier::Weak,
         }
     } else {
@@ -265,14 +274,22 @@ pub fn preflop_tier(c1: Card, c2: Card) -> PreflopTier {
                 PreflopTier::Strong
             }
             (Rank::Ace, Rank::Ten)
+            | (Rank::Ace, Rank::Nine)
             | (Rank::King, Rank::Jack)
+            | (Rank::King, Rank::Ten)
             | (Rank::Queen, Rank::Jack)
-            | (Rank::Jack, Rank::Ten) => PreflopTier::Playable,
-            (Rank::Ace, lo) if lo >= Rank::Six => PreflopTier::Marginal,
-            (Rank::King, Rank::Ten)
             | (Rank::Queen, Rank::Ten)
+            | (Rank::Jack, Rank::Ten) => PreflopTier::Playable,
+            (Rank::Ace, _) => PreflopTier::Marginal,
+            (Rank::King, Rank::Nine)
+            | (Rank::King, Rank::Eight)
+            | (Rank::Queen, Rank::Nine)
+            | (Rank::Jack, Rank::Nine)
             | (Rank::Ten, Rank::Nine)
-            | (Rank::Nine, Rank::Eight) => PreflopTier::Marginal,
+            | (Rank::Ten, Rank::Eight)
+            | (Rank::Nine, Rank::Eight)
+            | (Rank::Eight, Rank::Seven)
+            | (Rank::Seven, Rank::Six) => PreflopTier::Marginal,
             _ => PreflopTier::Weak,
         }
     }
@@ -333,7 +350,9 @@ mod tests {
     fn preflop_tiers_and_notation() {
         assert_eq!(preflop_notation(c("Kh"), c("Ah")), "AKs");
         assert_eq!(preflop_notation(c("Qd"), c("Jc")), "QJo");
-        assert_eq!(preflop_notation(c("Ts"), c("Th")), "TT");
+        assert_eq!(preflop_notation(c("Ts"), c("Th")), "1010");
+        assert_eq!(preflop_notation(c("10s"), c("10h")), "1010");
+        assert_eq!(preflop_notation(c("As"), c("10s")), "A10s");
         assert_eq!(preflop_tier(c("As"), c("Ad")), PreflopTier::Premium);
         assert_eq!(preflop_tier(c("As"), c("Qs")), PreflopTier::Strong);
         assert_eq!(preflop_tier(c("7s"), c("6s")), PreflopTier::Playable);

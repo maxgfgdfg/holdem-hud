@@ -138,24 +138,6 @@ impl Rank {
         }
     }
 
-    pub const fn char(self) -> char {
-        match self {
-            Rank::Two => '2',
-            Rank::Three => '3',
-            Rank::Four => '4',
-            Rank::Five => '5',
-            Rank::Six => '6',
-            Rank::Seven => '7',
-            Rank::Eight => '8',
-            Rank::Nine => '9',
-            Rank::Ten => 'T',
-            Rank::Jack => 'J',
-            Rank::Queen => 'Q',
-            Rank::King => 'K',
-            Rank::Ace => 'A',
-        }
-    }
-
     pub const fn label(self) -> &'static str {
         match self {
             Rank::Two => "2",
@@ -166,7 +148,7 @@ impl Rank {
             Rank::Seven => "7",
             Rank::Eight => "8",
             Rank::Nine => "9",
-            Rank::Ten => "T",
+            Rank::Ten => "10",
             Rank::Jack => "J",
             Rank::Queen => "Q",
             Rank::King => "K",
@@ -251,10 +233,7 @@ impl Card {
     }
 
     pub fn format_short(self) -> String {
-        let mut s = String::with_capacity(2);
-        s.push(self.rank().char());
-        s.push(self.suit().char());
-        s
+        format!("{}{}", self.rank().label(), self.suit().char())
     }
 
     pub fn format_pretty(self) -> String {
@@ -315,8 +294,8 @@ fn parse_card_segment(segment: &str, lang: Lang) -> Result<Vec<Card>, String> {
     Ok(cards)
 }
 
-/// Parses quick hand input such as `"As Kh | Td Js Qh"`, `"as kh td js qh"`,
-/// `"AsKh"`, `"askh tdjsqh"`, or `"AsKh|10dJsQh"`.
+/// Parses quick hand input such as `"As Kh | 10d Js Qh"`, `"as kh td js qh"`,
+/// `"As10h"`, `"as10h10d"`, `"As10hTd"`, or `"AsKh|10dJsQh"`. Both `10` and `T` are accepted.
 pub fn parse_hand_input(input: &str, lang: Lang) -> Result<(Vec<Card>, Vec<Card>), String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -454,5 +433,61 @@ mod tests {
         assert!(parse_hand_input("AsK", Lang::En).is_err());
         assert!(parse_hand_input("AsKx", Lang::En).is_err());
         assert!(parse_hand_input("ZzKh", Lang::Ru).is_err());
+    }
+
+    #[test]
+    fn ten_displays_as_10_and_parses_both_10_and_t() {
+        let ts = Card::new(Rank::Ten, Suit::Spades);
+        let th = Card::new(Rank::Ten, Suit::Hearts);
+        let td = Card::new(Rank::Ten, Suit::Diamonds);
+        let tc = Card::new(Rank::Ten, Suit::Clubs);
+
+        assert_eq!(ts.format_pretty(), "10♠");
+        assert_eq!(th.format_pretty(), "10♥");
+        assert_eq!(td.format_pretty(), "10♦");
+        assert_eq!(tc.format_pretty(), "10♣");
+        assert_eq!(ts.format_short(), "10s");
+        assert_eq!(format!("{}", ts), "10♠");
+
+        for (ten_s, expected) in [
+            ("10s", ts),
+            ("10S", ts),
+            ("Ts", ts),
+            ("ts", ts),
+            ("10h", th),
+            ("Th", th),
+            ("10d", td),
+            ("td", td),
+            ("10c", tc),
+            ("Tc", tc),
+        ] {
+            assert_eq!(Card::parse(ten_s), Some(expected), "failed for {ten_s}");
+        }
+
+        let (h1, b1) = parse_hand_input("As 10h", Lang::En).unwrap();
+        let (h2, b2) = parse_hand_input("As Th", Lang::En).unwrap();
+        assert_eq!(h1, h2);
+        assert_eq!(b1, b2);
+        assert_eq!(h1, vec![Card::new(Rank::Ace, Suit::Spades), th]);
+
+        let (h3, b3) = parse_hand_input("As10h", Lang::En).unwrap();
+        assert_eq!(h3, h1);
+        assert!(b3.is_empty());
+
+        let (h4, b4) = parse_hand_input("as10h10d", Lang::Ru).unwrap();
+        assert_eq!(h4, h1);
+        assert_eq!(b4, vec![td]);
+
+        let (h5, b5) = parse_hand_input("As10hTd", Lang::En).unwrap();
+        assert_eq!(h5, h1);
+        assert_eq!(b5, vec![td]);
+
+        let (h6, b6) = parse_hand_input("AsTh", Lang::En).unwrap();
+        assert_eq!(h6, h1);
+        assert!(b6.is_empty());
+
+        assert!(parse_hand_input("As 10", Lang::En).is_err());
+        assert!(parse_hand_input("10x", Lang::En).is_err());
+        assert!(parse_hand_input("10s Ts", Lang::En).is_err());
     }
 }

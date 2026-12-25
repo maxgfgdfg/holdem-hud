@@ -939,6 +939,7 @@ impl HoldemHudApp {
                 hole,
                 &board,
                 eq.equity_pct,
+                self.opponents,
                 self.cached_outs.as_ref(),
                 &odds,
                 self.lang,
